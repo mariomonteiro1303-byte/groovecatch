@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "GrooveCatch",
+  "version": "0.1.0",
+  "description": "Baixe e converta a mídia da aba atual usando o yt-dlp e o FFmpeg instalados neste computador.",
+  "minimum_chrome_version": "105",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5CcP/smTBRspsRPH4eJwe7E1NIxqyhbh7jqikhMcd8i4UJir24YQNkVMxHMh544kDcHl50SL7E/xswI+pxhvwBdciZB9MZnqY4/FePOeXtaP3F9TiUmpvQL0vgtmIcfyiBeew4lRM5XnNKCqjV47OwNt+kp1cM8vxwYAIiAynjfanIzN9wnDTf25A2B6i6zOFqybF989BM9WA9qjvqqFVK/paD3uxtfUo27zJzxagFH8AJqSEZTHHKTnIc8j84v+de6TUnG+HLI3yePOijBeWYCKeahEFA6tkkZChilabO8ZL9dLwYGcKOqJpDwPIPiWQF5D0LBgKjlG9jRMd31HqwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "activeTab",
+    "storage"
+  ],
+  "action": {
+    "default_title": "GrooveCatch",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

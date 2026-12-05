@@ -5,6 +5,7 @@ e autenticação opcional local."""
 import re
 import os
 import shutil
+import glob as glob_module
 import hashlib
 from pathlib import Path
 
@@ -98,7 +99,7 @@ class YouTubeService:
             "noplaylist": True,
             "ignoreerrors": False,
 
-            # Runtime JavaScript.
+            # Runtime JavaScript para desafios do YouTube.
             "js_runtimes": {
                 "deno": {}
             },
@@ -108,7 +109,10 @@ class YouTubeService:
                 for_youtube=is_youtube_target(target)
             ),
 
-            # Evita repetições automáticas do extrator.
+            # Timeouts e retries para falhas de rede.
+            "socket_timeout": 30,
+            "retries": 3,
+            "fragment_retries": 3,
             "extractor_retries": 0,
         }
 
@@ -322,7 +326,7 @@ class YouTubeService:
             "format": "bestaudio/best",
 
             "outtmpl": str(
-                output_dir / f"{key}.%(ext)s"
+                output_dir / f"{key.replace('%', '%%')}.%(ext)s"
             ),
 
             # Limita a duração da prévia entre 5 e 45 segundos.
@@ -423,8 +427,9 @@ class YouTubeService:
                 target=url,
             ),
 
+            # Escape de % evita interpretação errada como variável do template.
             "outtmpl": str(
-                output_dir / f"{safe_title}.%(ext)s"
+                output_dir / f"{safe_title.replace('%', '%%')}.%(ext)s"
             ),
 
             "progress_hooks": (
@@ -488,9 +493,12 @@ class YouTubeService:
             )
 
         # Identifica arquivos efetivamente gerados.
+        # Usa glob.escape para evitar que caracteres especiais no título
+        # sejam interpretados como wildcards.
+        escaped_title = glob_module.escape(safe_title)
         candidates = [
             path
-            for path in output_dir.glob(f"{safe_title}.*")
+            for path in output_dir.glob(f"{escaped_title}.*")
             if (
                 path.is_file()
                 and path.stat().st_size > 0
