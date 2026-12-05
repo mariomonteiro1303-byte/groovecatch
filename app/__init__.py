@@ -7,6 +7,7 @@ import time
 from urllib.parse import urlsplit
 from threading import BoundedSemaphore, Lock
 from collections import defaultdict, deque
+from werkzeug.middleware.proxy_fix import ProxyFix
 from app.routes.api import bp as api_bp
 from app.advertising import bp as ads_bp, ad_for_slot
 
@@ -39,6 +40,13 @@ def create_app(test_config=None):
     Path(app.config["STORAGE_DIR"]).mkdir(parents=True, exist_ok=True)
     Path(app.config["DATABASE_PATH"]).parent.mkdir(parents=True, exist_ok=True)
     app.config["CLOUD_MODE"] = cloud
+
+    # Em nuvem, o ProxyFix corrige remote_addr para o IP real do cliente.
+    # Sem isso, request.remote_addr é o IP do proxy (Render/Railway),
+    # e todos os clientes compartilham o limite de 15 POST/90 GET por minuto.
+    if cloud:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
     app.register_blueprint(api_bp, url_prefix="/api")
     app.register_blueprint(ads_bp)
 
