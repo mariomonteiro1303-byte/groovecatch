@@ -62,6 +62,10 @@ def is_youtube_auth_error(exc):
     )
 
 
+def _output_template(stem):
+    return str(stem).replace("%", "%%") + ".%(ext)s"
+
+
 class YouTubeAuthRequired(RuntimeError):
     """
     Erro específico de autenticação utilizado pela API.
@@ -325,9 +329,7 @@ class YouTubeService:
 
             "format": "bestaudio/best",
 
-            "outtmpl": str(
-                output_dir / f"{key.replace('%', '%%')}.%(ext)s"
-            ),
+            "outtmpl": _output_template(output_dir / key),
 
             # Limita a duração da prévia entre 5 e 45 segundos.
             "download_ranges": download_range_func(
@@ -427,10 +429,7 @@ class YouTubeService:
                 target=url,
             ),
 
-            # Escape de % evita interpretação errada como variável do template.
-            "outtmpl": str(
-                output_dir / f"{safe_title.replace('%', '%%')}.%(ext)s"
-            ),
+            "outtmpl": _output_template(output_dir / safe_title),
 
             "progress_hooks": (
                 [progress_hook] if progress_hook else []
