@@ -53,7 +53,10 @@ def connection():
 @bp.get("/diagnostics")
 def diagnostics():
     """Retorna dependências e configuração sem expor segredos."""
-    return jsonify(run_diagnostics())
+    result = run_diagnostics(current_app.config["STORAGE_DIR"])
+    result["active_jobs"] = job_manager.active_count()
+    result["remaining_youtube_cooldown"] = remaining_cooldown()
+    return jsonify(result)
 
 
 @bp.post("/resolve")

@@ -3,4 +3,5 @@ __pycache__/
 *.py[cod]
 instance/*.sqlite3
 storage/
+/logs/
 .env
