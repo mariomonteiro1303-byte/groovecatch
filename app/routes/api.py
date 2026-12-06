@@ -70,7 +70,10 @@ def resolve_input():
         if value.startswith(("https://", "http://")):
             validate_cloud_url(value)
         cookie_browser = cloud_cookie_browser((payload.get("cookie_browser") or "").strip().lower() or None)
-        return jsonify(InputResolver().resolve(value, current_app.config["STORAGE_DIR"], cookie_browser=cookie_browser))
+        result = InputResolver().resolve(value, current_app.config["STORAGE_DIR"], cookie_browser=cookie_browser)
+        if result["kind"] == "youtube_playlist":
+            result["max_batch_size"] = youtube_playlist_batch_limit()
+        return jsonify(result)
     except YouTubeRemoteError as exc:
         return youtube_error_response(exc)
     except YouTubeAuthRequired as exc:
@@ -117,6 +120,10 @@ def start_collection_download():
     return jsonify({"job": job}), 202
 
 
+def youtube_playlist_batch_limit():
+    return 5 if current_app.config.get("CLOUD_MODE") else 500
+
+
 @bp.post("/youtube/playlist/downloads")
 def youtube_playlist_downloads():
     """Recebe seleção validada de vídeos e agenda download ZIP."""
@@ -126,8 +133,9 @@ def youtube_playlist_downloads():
     media_format = str(payload.get("format") or "mp3").lower()
     if media_format not in {"mp3", "m4a", "wav", "mp4", "webm"}:
         return jsonify({"error": "Formato não suportado para playlist."}), 400
-    if not isinstance(tracks, list) or not 1 <= len(tracks) <= (5 if current_app.config.get("CLOUD_MODE") else 500):
-        return jsonify({"error": "Selecione entre 1 e 500 vídeos."}), 400
+    limit = youtube_playlist_batch_limit()
+    if not isinstance(tracks, list) or not 1 <= len(tracks) <= limit:
+        return jsonify({"error": f"Selecione entre 1 e {limit} vídeos por ZIP."}), 400
     clean = []
     for track in tracks:
         if not isinstance(track, dict) or not playlist_id("https://www.youtube.com/playlist?list=" + str(payload.get("playlist_id") or "")):

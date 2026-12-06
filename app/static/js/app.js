@@ -178,14 +178,19 @@ $("#smart-form").addEventListener("submit", async (event) => {
       setFormats([{value:"mp3",label:"MP3 · Áudio"},{value:"m4a",label:"M4A · Áudio"},
                   {value:"wav",label:"WAV · Áudio"},{value:"mp4",label:"MP4 · Vídeo"},
                   {value:"webm",label:"WebM · Vídeo"}]);
-      setStatus(`${data.count} vídeo(s) identificados na playlist. Selecione os desejados.`);
+      const batchLimit = data.max_batch_size ?? 5;
+      setStatus(`${data.count} vídeo(s) identificados. Selecione até ${batchLimit} por ZIP.`);
       const controls=document.createElement("div");controls.className="batch-controls";
       const title=document.createElement("strong");title.textContent=`${data.collection_title} · ${data.count} vídeos`;
       const counter=document.createElement("span");counter.className="selection-counter";
       const selected=()=>[...results.querySelectorAll(".youtube-playlist-select:checked")].map(el=>el._track);
-      const update=()=>{counter.textContent=`${selected().length} selecionado(s)`;};
-      const all=document.createElement("button");all.type="button";all.textContent="Selecionar todos";
-      all.addEventListener("click",()=>{results.querySelectorAll(".youtube-playlist-select").forEach(el=>el.checked=true);update();});
+      const update=()=>{counter.textContent=`${selected().length} selecionado(s) · máximo ${batchLimit} por ZIP`;};
+      const all=document.createElement("button");all.type="button";
+      all.textContent = data.tracks.length > batchLimit ? `Selecionar os primeiros ${batchLimit}` : "Selecionar todos";
+      all.addEventListener("click",()=>{
+        results.querySelectorAll(".youtube-playlist-select").forEach((el, index)=>{el.checked=index<batchLimit;});
+        update();
+      });
       const none=document.createElement("button");none.type="button";none.textContent="Limpar seleção";
       none.addEventListener("click",()=>{results.querySelectorAll(".youtube-playlist-select").forEach(el=>el.checked=false);update();});
       const single=document.createElement("button");single.type="button";single.textContent="Baixar só o vídeo do link";
@@ -202,6 +207,7 @@ $("#smart-form").addEventListener("submit", async (event) => {
       const download=document.createElement("button");download.type="button";download.textContent="Baixar selecionados em ZIP →";
       download.addEventListener("click",async()=>{
         const tracks=selected();if(!tracks.length){setStatus("Selecione pelo menos um vídeo.",true);return;}
+        if (tracks.length > batchLimit) {setStatus(`Selecione até ${batchLimit} vídeos por ZIP.`,true);return;}
         download.disabled=true;
         try{
           const job=await api("/api/youtube/playlist/downloads",{method:"POST",body:JSON.stringify({
@@ -211,13 +217,21 @@ $("#smart-form").addEventListener("submit", async (event) => {
         }catch(err){setStatus(err.message,true);}finally{download.disabled=false;}
       });
       controls.append(title,counter,all,none,single,download);results.append(controls);
-      data.tracks.forEach(track=>{
+      data.tracks.forEach((track, index)=>{
         const row=makeTrackRow(`${track.position}. ${track.title}`,
           `${track.channel||"YouTube"}${track.duration?" · "+formatDuration(track.duration):""}`,
           "Baixar →",()=>startDownload(track.title,track.url,{platform:"YouTube"}),track.thumbnail);
         const checkbox=document.createElement("input");checkbox.type="checkbox";
-        checkbox.className="youtube-playlist-select";checkbox.checked=true;checkbox._track=track;
-        checkbox.addEventListener("change",update);row.prepend(checkbox);results.append(row);
+        checkbox.className="youtube-playlist-select";checkbox.checked=index<batchLimit;checkbox._track=track;
+        checkbox.addEventListener("change",()=>{
+          if (checkbox.checked && selected().length > batchLimit) {
+            checkbox.checked = false;
+            setStatus(`O limite é de ${batchLimit} vídeos por ZIP. Desmarque outro para trocar a seleção.`,true);
+          } else {
+            setStatus(`${data.count} vídeo(s) identificados. Selecione até ${batchLimit} por ZIP.`);
+          }
+          update();
+        });row.prepend(checkbox);results.append(row);
       });update();
     } else if (data.kind === "media_url") {
       const media = data.media; setFormats(media.formats);
