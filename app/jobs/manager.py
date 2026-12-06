@@ -72,9 +72,12 @@ class JobManager:
     def _run_youtube_playlist(self, job_id, title, tracks, output_dir, database_path, media_format,
                               cookie_browser, folder_delivery):
         """Baixa cada URL em ordem e disponibiliza os arquivos prontos ou um ZIP."""
+        # Detecta modo cloud para evitar criar pastas que causam conflito com OneDrive.
+        # Em modo cloud, os arquivos são entregues individualmente via download.
+        is_cloud = os.environ.get("GROOVECATCH_CLOUD") == "1"
         root = Path(output_dir)
-        if folder_delivery:
-            # Para entrega em pasta, criar diretório com nome da playlist.
+        if folder_delivery and not is_cloud:
+            # Para entrega em pasta (apenas local), criar diretório com nome da playlist.
             # Usa um prefixo para evitar conflitos com nomes de sistema do Windows.
             safe_name = sanitize_filename(title).strip()
             # Remove nomes reservados do Windows
@@ -83,7 +86,6 @@ class JobManager:
                         "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"}
             if safe_name.upper() in reserved or not safe_name:
                 safe_name = "Playlist"
-            # Adiciona prefixo para evitar problemas de permissoes
             folder_name = f"GrooveCatch_{safe_name}"
             playlist_dir = root / sanitize_filename(folder_name)
             playlist_dir.mkdir(parents=True, exist_ok=True)
@@ -132,13 +134,22 @@ class JobManager:
                 if failures:
                     report = batch / "_falhas.txt"
                     report.write_text("\n".join(failures), encoding="utf-8")
-                folder_path = str(batch)
-                self._update(job_id, folder_path=folder_path)
+                # Em modo cloud, não retornar folder_path - o usuário não pode abrir pastas do servidor.
+                # Os arquivos são entregues individualmente via download.
                 files_list = [*completed] + ([str(batch / "_falhas.txt")] if failures else [])
                 self._update(job_id, playlist_files=[str(file) for file in files_list])
-                HistoryRepository(database_path).add({"title": title, "url": "youtube-playlist", "format": "folder", "file": folder_path})
+                if not is_cloud:
+                    folder_path = str(batch)
+                    self._update(job_id, folder_path=folder_path)
+                # Em modo cloud, history salva com o caminho da pasta mas não há como abrir.
+                # Os arquivos são acessíveis via playlist_files.
+                history_file = str(batch) if not is_cloud else str(batch)
+                HistoryRepository(database_path).add({"title": title, "url": "youtube-playlist", "format": "folder", "file": history_file})
+                msg = f"{len(completed)}/{total} faixa(s) pronta(s); {len(failures)} falha(s)."
+                if is_cloud and folder_delivery:
+                    msg = f"{len(completed)} faixa(s) pronta(s); baixe-as individualmente. {len(failures)} falha(s)."
                 self._update(job_id, status="completed", progress=100,
-                             message=f"{len(completed)}/{total} faixa(s) pronta(s); {len(failures)} falha(s).",
+                             message=msg,
                              completed_count=len(completed), failed_count=len(failures))
                 return
             self._update(job_id, progress=95, message="Criando arquivo ZIP...")
