@@ -70,11 +70,12 @@ def create_app(test_config=None):
                     for key in list(request_times)[:500]:
                         if not request_times[key] or now - request_times[key][-1] > 120:
                             del request_times[key]
-                hits = request_times[ip]
+                # Consultas de progresso e pedidos de processamento têm limites separados.
+                is_post = request.method == "POST"
+                hits = request_times[(ip, is_post)]
                 while hits and now - hits[0] > 60:
                     hits.popleft()
-                limit = 15 if request.method == "POST" else 90
-                # POST e GET compartilham orçamento conservador.
+                limit = 15 if is_post else 90
                 if len(hits) >= limit:
                     return jsonify({"error": "Limite temporário de solicitações. Aguarde um minuto."}), 429
                 hits.append(now)
