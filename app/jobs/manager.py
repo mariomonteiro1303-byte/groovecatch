@@ -73,8 +73,14 @@ class JobManager:
                               cookie_browser, folder_delivery):
         """Baixa cada URL em ordem e disponibiliza os arquivos prontos ou um ZIP."""
         root = Path(output_dir)
-        batch = root / "batches" / job_id
-        batch.mkdir(parents=True, exist_ok=True)
+        if folder_delivery:
+            # Para entrega em pasta, criar diretório com nome da playlist.
+            playlist_dir = root / sanitize_filename(title)
+            playlist_dir.mkdir(parents=True, exist_ok=True)
+            batch = playlist_dir
+        else:
+            batch = root / "batches" / job_id
+            batch.mkdir(parents=True, exist_ok=True)
         flag = self.cancel_flags[job_id]
         completed, failures = [], []
         total = len(tracks)
@@ -116,7 +122,11 @@ class JobManager:
                 if failures:
                     report = batch / "_falhas.txt"
                     report.write_text("\n".join(failures), encoding="utf-8")
-                    self._update(job_id, playlist_files=[str(file) for file in [*completed, report]])
+                folder_path = str(batch)
+                self._update(job_id, folder_path=folder_path)
+                files_list = [*completed] + ([str(batch / "_falhas.txt")] if failures else [])
+                self._update(job_id, playlist_files=[str(file) for file in files_list])
+                HistoryRepository(database_path).add({"title": title, "url": "youtube-playlist", "format": "folder", "file": folder_path})
                 self._update(job_id, status="completed", progress=100,
                              message=f"{len(completed)}/{total} faixa(s) pronta(s); {len(failures)} falha(s).",
                              completed_count=len(completed), failed_count=len(failures))
