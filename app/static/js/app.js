@@ -334,8 +334,12 @@ $("#smart-form").addEventListener("submit", async (event) => {
         if (!tracks.length) {setStatus("Selecione pelo menos um vídeo.",true);return;}
         folderButton.disabled = true;
         try {
-          // Usa o modo nativo se disponível, senão usa cloud folder delivery
-          const mode = supportsFolder ? "native" : "cloud_folder";
+          // Em modo cloud, sempre usar cloud_folder delivery para evitar conflito com OneDrive.
+          // O modo native requer acesso direto ao sistema de arquivos que pode causar problemas
+          // com sincronizadores como OneDrive em ambientes de serviço (Railway, Render, etc).
+          const isCloudEnvironment = !window.location.hostname.includes("localhost") &&
+                                       !window.location.hostname.includes("127.0.0.1");
+          const mode = isCloudEnvironment ? "cloud_folder" : (supportsFolder ? "native" : "cloud_folder");
           await savePlaylistToFolder(data.collection_title || "Playlist YouTube", {
             collection_title:data.collection_title,
             playlist_id:new URL(data.playlist_url).searchParams.get("list"),
