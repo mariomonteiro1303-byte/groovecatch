@@ -146,31 +146,31 @@ function authRequiredBox(onAuthorized, technicalDetail = "") {
 }
 
 let savingPlaylistFolder = false;
-async function savePlaylistToFolder(title, payload, deliveryMode = “native”) {
+async function savePlaylistToFolder(title, payload, deliveryMode = "native") {
   if (savingPlaylistFolder) return;
   savingPlaylistFolder = true;
   let savedCount = 0;
   try {
     // Modo nativo: usando File System Access API (extensão Chrome + Native Messaging)
-    if (deliveryMode === “native” && typeof window.showDirectoryPicker === “function”) {
-      const parent = await window.showDirectoryPicker({mode:”readwrite”});
-      const name = title.replace(/[<>:”/\\|?*\u0000-\u001f]/g, “”).trim().slice(0, 100).replace(/[. ]+$/, “”);
-      const reserved = /^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$)$/i;
-      const base = !name || reserved.test(name.split(“.”)[0].trimEnd()) ? `Playlist - ${name || “YouTube”}` : name;
+    if (deliveryMode === "native" && typeof window.showDirectoryPicker === "function") {
+      const parent = await window.showDirectoryPicker({mode:"readwrite"});
+      const name = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "").trim().slice(0, 100).replace(/[. ]+$/, "");
+      const reserved = /^(CON|PRN|AUX|NUL|COM[0-9123]|LPT[0-9123]|CONIN\$|CONOUT\$)$/i;
+      const base = !name || reserved.test(name.split(".")[0].trimEnd()) ? `Playlist - ${name || "YouTube"}` : name;
       // Escolhe um nome livre para preservar qualquer download anterior nessa pasta.
       let folderName = base;
       for (let number = 2; ; number++) {
         try {
           await parent.getDirectoryHandle(folderName);
         } catch (error) {
-          if (error.name === “NotFoundError”) break;
-          if (error.name !== “TypeMismatchError”) throw error;
+          if (error.name === "NotFoundError") break;
+          if (error.name !== "TypeMismatchError") throw error;
         }
         folderName = `${base} (${number})`;
       }
       const folder = await parent.getDirectoryHandle(folderName, {create:true});
-      const {job} = await api(“/api/youtube/playlist/downloads”, {
-        method:”POST”, body:JSON.stringify({...payload, delivery:”folder”}),
+      const {job} = await api("/api/youtube/playlist/downloads", {
+        method:"POST", body:JSON.stringify({...payload, delivery:"folder"}),
       });
       const saved = new Set();
       while (true) {
@@ -182,25 +182,25 @@ async function savePlaylistToFolder(title, payload, deliveryMode = “native”)
           const handle = await folder.getFileHandle(file.filename, {create:true});
           await response.body.pipeTo(await handle.createWritable());
           saved.add(file.download_url);
-          if (file.filename !== “_falhas.txt”) savedCount++;
+          if (file.filename !== "_falhas.txt") savedCount++;
         }
-        const progress = `${savedCount}/${payload.tracks.length} faixa(s) salva(s) em “${folderName}”`;
-        if (state.status === “completed”) {
+        const progress = `${savedCount}/${payload.tracks.length} faixa(s) salva(s) em "${folderName}"`;
+        if (state.status === "completed") {
           setStatus(`${progress} · ${state.failed_count || 0} falha(s).`);
           return;
         }
-        if (state.status === “failed” || state.status === “cancelled”) {
-          throw new Error(state.error || state.message || “A playlist foi interrompida.”);
+        if (state.status === "failed" || state.status === "cancelled") {
+          throw new Error(state.error || state.message || "A playlist foi interrompida.");
         }
         setStatus(`${progress} · mantenha esta aba aberta.`);
         await new Promise(resolve => setTimeout(resolve, 1800));
       }
     // Modo cloud: usa o backend para criar a pasta e baixar arquivos individualmente
-    } else if (deliveryMode === “cloud_folder”) {
-      const {job} = await api(“/api/youtube/playlist/downloads”, {
-        method:”POST”, body:JSON.stringify({
+    } else if (deliveryMode === "cloud_folder") {
+      const {job} = await api("/api/youtube/playlist/downloads", {
+        method:"POST", body:JSON.stringify({
           ...payload,
-          delivery: “folder”
+          delivery: "folder"
         }),
       });
       const jobId = job.id;
@@ -209,14 +209,14 @@ async function savePlaylistToFolder(title, payload, deliveryMode = “native”)
       const saved = new Set();
       for (let attempt = 0; attempt < 120; attempt++) {
         const state = await api(`/api/jobs/${jobId}`);
-        if (state.status === “completed” && state.files) {
+        if (state.status === "completed" && state.files) {
           for (const file of state.files) {
             if (saved.has(file.download_url)) continue;
             const response = await fetch(file.download_url);
             if (!response.ok) throw new Error(`Não foi possível receber ${file.filename}.`);
             const blob = await response.blob();
             const url = URL.createObjectURL(blob);
-            const a = document.createElement(“a”);
+            const a = document.createElement("a");
             a.href = url;
             a.download = file.filename;
             document.body.appendChild(a);
@@ -224,20 +224,20 @@ async function savePlaylistToFolder(title, payload, deliveryMode = “native”)
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
             saved.add(file.download_url);
-            if (file.filename !== “_falhas.txt”) savedCount++;
+            if (file.filename !== "_falhas.txt") savedCount++;
           }
           setStatus(`${savedCount}/${payload.tracks.length} faixa(s) baixadas.`);
           return;
         }
-        if (state.status === “failed” || state.status === “cancelled”) {
-          throw new Error(state.error || state.message || “A playlist foi interrompida.”);
+        if (state.status === "failed" || state.status === "cancelled") {
+          throw new Error(state.error || state.message || "A playlist foi interrompida.");
         }
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
-      throw new Error(“Timeout aguardando download”);
+      throw new Error("Timeout aguardando download");
     }
   } catch (error) {
-    if (error.name !== “AbortError” && deliveryMode !== “cloud_folder”) {
+    if (error.name !== "AbortError" && deliveryMode !== "cloud_folder") {
       setStatus(`${savedCount} faixa(s) salva(s). ${error.message}`, true);
     }
   } finally {
