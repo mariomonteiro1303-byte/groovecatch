@@ -146,55 +146,100 @@ function authRequiredBox(onAuthorized, technicalDetail = "") {
 }
 
 let savingPlaylistFolder = false;
-async function savePlaylistToFolder(title, payload) {
+async function savePlaylistToFolder(title, payload, deliveryMode = “native”) {
   if (savingPlaylistFolder) return;
   savingPlaylistFolder = true;
   let savedCount = 0;
   try {
-    const parent = await window.showDirectoryPicker({mode:"readwrite"});
-    const name = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "").trim().slice(0, 100).replace(/[. ]+$/, "");
-    const reserved = /^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$)$/i;
-    const base = !name || reserved.test(name.split(".")[0].trimEnd()) ? `Playlist - ${name || "YouTube"}` : name;
-    // Escolhe um nome livre para preservar qualquer download anterior nessa pasta.
-    let folderName = base;
-    for (let number = 2; ; number++) {
-      try {
-        await parent.getDirectoryHandle(folderName);
-      } catch (error) {
-        if (error.name === "NotFoundError") break;
-        if (error.name !== "TypeMismatchError") throw error;
+    // Modo nativo: usando File System Access API (extensão Chrome + Native Messaging)
+    if (deliveryMode === “native” && typeof window.showDirectoryPicker === “function”) {
+      const parent = await window.showDirectoryPicker({mode:”readwrite”});
+      const name = title.replace(/[<>:”/\\|?*\u0000-\u001f]/g, “”).trim().slice(0, 100).replace(/[. ]+$/, “”);
+      const reserved = /^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$)$/i;
+      const base = !name || reserved.test(name.split(“.”)[0].trimEnd()) ? `Playlist - ${name || “YouTube”}` : name;
+      // Escolhe um nome livre para preservar qualquer download anterior nessa pasta.
+      let folderName = base;
+      for (let number = 2; ; number++) {
+        try {
+          await parent.getDirectoryHandle(folderName);
+        } catch (error) {
+          if (error.name === “NotFoundError”) break;
+          if (error.name !== “TypeMismatchError”) throw error;
+        }
+        folderName = `${base} (${number})`;
       }
-      folderName = `${base} (${number})`;
-    }
-    const folder = await parent.getDirectoryHandle(folderName, {create:true});
-    const {job} = await api("/api/youtube/playlist/downloads", {
-      method:"POST", body:JSON.stringify({...payload, delivery:"folder"}),
-    });
-    const saved = new Set();
-    while (true) {
-      const state = await api(`/api/jobs/${job.id}`);
-      for (const file of state.files ?? []) {
-        if (saved.has(file.download_url)) continue;
-        const response = await fetch(file.download_url);
-        if (!response.ok) throw new Error(`Não foi possível receber ${file.filename}.`);
-        const handle = await folder.getFileHandle(file.filename, {create:true});
-        await response.body.pipeTo(await handle.createWritable());
-        saved.add(file.download_url);
-        if (file.filename !== "_falhas.txt") savedCount++;
+      const folder = await parent.getDirectoryHandle(folderName, {create:true});
+      const {job} = await api(“/api/youtube/playlist/downloads”, {
+        method:”POST”, body:JSON.stringify({...payload, delivery:”folder”}),
+      });
+      const saved = new Set();
+      while (true) {
+        const state = await api(`/api/jobs/${job.id}`);
+        for (const file of state.files ?? []) {
+          if (saved.has(file.download_url)) continue;
+          const response = await fetch(file.download_url);
+          if (!response.ok) throw new Error(`Não foi possível receber ${file.filename}.`);
+          const handle = await folder.getFileHandle(file.filename, {create:true});
+          await response.body.pipeTo(await handle.createWritable());
+          saved.add(file.download_url);
+          if (file.filename !== “_falhas.txt”) savedCount++;
+        }
+        const progress = `${savedCount}/${payload.tracks.length} faixa(s) salva(s) em “${folderName}”`;
+        if (state.status === “completed”) {
+          setStatus(`${progress} · ${state.failed_count || 0} falha(s).`);
+          return;
+        }
+        if (state.status === “failed” || state.status === “cancelled”) {
+          throw new Error(state.error || state.message || “A playlist foi interrompida.”);
+        }
+        setStatus(`${progress} · mantenha esta aba aberta.`);
+        await new Promise(resolve => setTimeout(resolve, 1800));
       }
-      const progress = `${savedCount}/${payload.tracks.length} faixa(s) salva(s) em “${folderName}”`;
-      if (state.status === "completed") {
-        setStatus(`${progress} · ${state.failed_count || 0} falha(s).`);
-        return;
+    // Modo cloud: usa o backend para criar a pasta e baixar arquivos individualmente
+    } else if (deliveryMode === “cloud_folder”) {
+      const {job} = await api(“/api/youtube/playlist/downloads”, {
+        method:”POST”, body:JSON.stringify({
+          ...payload,
+          delivery: “folder”
+        }),
+      });
+      const jobId = job.id;
+      setStatus(`Playlist criada. Baixando ${payload.tracks.length} faixa(s)...`);
+
+      const saved = new Set();
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const state = await api(`/api/jobs/${jobId}`);
+        if (state.status === “completed” && state.files) {
+          for (const file of state.files) {
+            if (saved.has(file.download_url)) continue;
+            const response = await fetch(file.download_url);
+            if (!response.ok) throw new Error(`Não foi possível receber ${file.filename}.`);
+            const blob = await response.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement(“a”);
+            a.href = url;
+            a.download = file.filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            saved.add(file.download_url);
+            if (file.filename !== “_falhas.txt”) savedCount++;
+          }
+          setStatus(`${savedCount}/${payload.tracks.length} faixa(s) baixadas.`);
+          return;
+        }
+        if (state.status === “failed” || state.status === “cancelled”) {
+          throw new Error(state.error || state.message || “A playlist foi interrompida.”);
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
       }
-      if (state.status === "failed" || state.status === "cancelled") {
-        throw new Error(state.error || state.message || "A playlist foi interrompida.");
-      }
-      setStatus(`${progress} · mantenha esta aba aberta.`);
-      await new Promise(resolve => setTimeout(resolve, 1800));
+      throw new Error(“Timeout aguardando download”);
     }
   } catch (error) {
-    if (error.name !== "AbortError") setStatus(`${savedCount} faixa(s) salva(s). ${error.message}`, true);
+    if (error.name !== “AbortError” && deliveryMode !== “cloud_folder”) {
+      setStatus(`${savedCount} faixa(s) salva(s). ${error.message}`, true);
+    }
   } finally {
     savingPlaylistFolder = false;
   }
@@ -237,12 +282,11 @@ $("#smart-form").addEventListener("submit", async (event) => {
       setFormats([{value:"mp3",label:"MP3 · Áudio"},{value:"m4a",label:"M4A · Áudio"},
                   {value:"wav",label:"WAV · Áudio"},{value:"mp4",label:"MP4 · Vídeo"},
                   {value:"webm",label:"WebM · Vídeo"}]);
+      // No modo cloud, pasta permite até 500; ZIP tem limite menor
       const batchLimit = data.max_batch_size ?? 5;
-      const supportsFolder = typeof window.showDirectoryPicker === "function";
-      const selectionLimit = supportsFolder ? data.tracks.length : batchLimit;
-      const instructions = supportsFolder
-        ? `Selecione as faixas e escolha uma pasta, ou baixe até ${batchLimit} por ZIP.`
-        : `Selecione até ${batchLimit} por ZIP.`;
+      // Folder delivery permite mais faixas - usa limite máximo da playlist
+      const selectionLimit = data.tracks.length;
+      const instructions = `Selecione as faixas e escolha uma pasta (${data.tracks.length} faixas), ou até ${batchLimit} por ZIP.`;
       setStatus(`${data.count} vídeo(s) identificados. ${instructions}`);
       const controls=document.createElement("div");controls.className="batch-controls";
       const title=document.createElement("strong");title.textContent=`${data.collection_title} · ${data.count} vídeos`;
@@ -281,26 +325,27 @@ $("#smart-form").addEventListener("submit", async (event) => {
         }catch(err){setStatus(err.message,true);}finally{download.disabled=false;}
       });
       controls.append(title,counter,all,none,single,download);results.append(controls);
-      if (supportsFolder) {
-        const folderButton = document.createElement("button");
-        folderButton.type = "button";
-        folderButton.textContent = "Salvar selecionados em pasta";
-        folderButton.addEventListener("click", async () => {
-          const tracks = selected();
-          if (!tracks.length) {setStatus("Selecione pelo menos um vídeo.",true);return;}
-          folderButton.disabled = true;
-          try {
-            await savePlaylistToFolder(data.collection_title || "Playlist YouTube", {
-              collection_title:data.collection_title,
-              playlist_id:new URL(data.playlist_url).searchParams.get("list"),
-              tracks, format:$("#format-select").value, cookie_browser:authorizedCookieBrowser,
-            });
-          } finally {
-            folderButton.disabled = false;
-          }
-        });
-        controls.append(folderButton);
-      }
+      // Sempre mostrar botão de pasta - funciona tanto localmente quanto no cloud
+      const folderButton = document.createElement("button");
+      folderButton.type = "button";
+      folderButton.textContent = "Salvar selecionados em pasta";
+      folderButton.addEventListener("click", async () => {
+        const tracks = selected();
+        if (!tracks.length) {setStatus("Selecione pelo menos um vídeo.",true);return;}
+        folderButton.disabled = true;
+        try {
+          // Usa o modo nativo se disponível, senão usa cloud folder delivery
+          const mode = supportsFolder ? "native" : "cloud_folder";
+          await savePlaylistToFolder(data.collection_title || "Playlist YouTube", {
+            collection_title:data.collection_title,
+            playlist_id:new URL(data.playlist_url).searchParams.get("list"),
+            tracks, format:$("#format-select").value, cookie_browser:authorizedCookieBrowser,
+          }, mode);
+        } finally {
+          folderButton.disabled = false;
+        }
+      });
+      controls.append(folderButton);
       data.tracks.forEach((track, index)=>{
         const row=makeTrackRow(`${track.position}. ${track.title}`,
           `${track.channel||"YouTube"}${track.duration?" · "+formatDuration(track.duration):""}`,
