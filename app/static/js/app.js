@@ -2,6 +2,9 @@
 let authorizedCookieBrowser = null;
 const $ = (selector) => document.querySelector(selector);
 
+// Verifica se a File System Access API está disponível (Chrome, Edge com extensão Native Messaging)
+const supportsFolder = typeof window.showDirectoryPicker === "function";
+
 async function api(url, options = {}) {
   const response = await fetch(url, { headers: { "Content-Type": "application/json", ...(options.headers || {}) }, ...options });
   const data = await response.json().catch(() => ({}));
