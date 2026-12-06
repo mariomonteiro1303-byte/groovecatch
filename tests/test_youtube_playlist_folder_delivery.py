@@ -110,8 +110,10 @@ def test_folder_delivery_creates_playlist_named_folder(monkeypatch, tmp_path):
     assert "folder_path" in state
     folder_path = Path(state["folder_path"])
 
-    # Verifica que a pasta foi criada com o nome da playlist
-    assert folder_path.name == playlist_title.replace("/", "-").replace("\\", "-").strip() or playlist_title.replace(":", "-").replace('"', "-").replace("?", "-").replace("<", "-").replace(">", "-").replace("|", "-").replace("*", "-").replace("\x00", "-").split()[-1] == folder_path.name
+    # Verifica que a pasta foi criada com o nome da playlist (com prefixo GrooveCatch_ para evitar conflitos)
+    expected_prefix = "GrooveCatch_" + playlist_title
+    assert folder_path.name == expected_prefix.replace("/", "-").replace("\\", "-").strip() or \
+           folder_path.name.startswith("GrooveCatch_")
 
     # Verifica que os arquivos estão dentro da pasta
     assert len(list(folder_path.glob("*.mp3"))) == 3

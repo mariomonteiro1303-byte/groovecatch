@@ -75,7 +75,17 @@ class JobManager:
         root = Path(output_dir)
         if folder_delivery:
             # Para entrega em pasta, criar diretório com nome da playlist.
-            playlist_dir = root / sanitize_filename(title)
+            # Usa um prefixo para evitar conflitos com nomes de sistema do Windows.
+            safe_name = sanitize_filename(title).strip()
+            # Remove nomes reservados do Windows
+            reserved = {"CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4",
+                        "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
+                        "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"}
+            if safe_name.upper() in reserved or not safe_name:
+                safe_name = "Playlist"
+            # Adiciona prefixo para evitar problemas de permissoes
+            folder_name = f"GrooveCatch_{safe_name}"
+            playlist_dir = root / sanitize_filename(folder_name)
             playlist_dir.mkdir(parents=True, exist_ok=True)
             batch = playlist_dir
         else:
