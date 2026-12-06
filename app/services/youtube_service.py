@@ -7,6 +7,7 @@ import os
 import shutil
 import glob as glob_module
 import hashlib
+import unicodedata
 from pathlib import Path
 
 from yt_dlp import YoutubeDL
@@ -44,7 +45,12 @@ def sanitize_filename(value):
         str(value or ""),
     )
 
+    # Remove quebras de linha e caracteres invisíveis
+    value = re.sub(r"[\r\n\t]", " ", value)
     value = re.sub(r"\s+", " ", value).strip().rstrip(". ")
+
+    # Remove caracteres Unicode invisíveis
+    value = "".join(c for c in value if not unicodedata.category(c).startswith("C"))
 
     return value[:150] or "GrooveCatch_download"
 

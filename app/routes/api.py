@@ -136,10 +136,11 @@ def youtube_playlist_downloads():
     delivery = payload.get("delivery", "zip")
     if delivery not in ("zip", "folder"):
         return jsonify({"error": "Modo de entrega inválido."}), 400
+    # Folder delivery permite até 500 faixas até mesmo no modo cloud.
     limit = 500 if delivery == "folder" else youtube_playlist_batch_limit()
     if not isinstance(tracks, list) or not 1 <= len(tracks) <= limit:
-        destination = "ZIP" if delivery == "zip" else "pasta"
-        return jsonify({"error": f"Selecione entre 1 e {limit} vídeos por {destination}."}), 400
+        mode = "ZIP" if delivery == "zip" else "pasta"
+        return jsonify({"error": f"Selecione entre 1 e {limit} vídeos por {mode}."}), 400
     clean = []
     for track in tracks:
         if not isinstance(track, dict) or not playlist_id("https://www.youtube.com/playlist?list=" + str(payload.get("playlist_id") or "")):
@@ -211,6 +212,9 @@ def get_job(job_id):
             {"filename": Path(path).name, "download_url": f"/api/jobs/{job_id}/files/{index}"}
             for index, path in enumerate(files)
         ]
+    folder_path = job.get("folder_path")
+    if folder_path:
+        job["folder_path"] = folder_path
     if job.get("status") == "completed" and job.get("file"):
         path = Path(job["file"])
         if path.is_file() and path.stat().st_size > 0:

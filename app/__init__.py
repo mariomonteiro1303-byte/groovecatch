@@ -30,6 +30,7 @@ def create_app(test_config=None):
         STORAGE_DIR=os.environ.get("GROOVECATCH_STORAGE", str(root / "storage")),
         DATABASE_PATH=os.environ.get("GROOVECATCH_DB", str(root / "instance" / "groovecatch.sqlite3")),
         ADS_DB_PATH=os.environ.get("GROOVECATCH_ADS_DB", str(root / "instance" / "advertising.sqlite3")),
+        CACHE_DIR=os.environ.get("GROOVECATCH_CACHE", str(root / "cache")),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SECURE=cloud,
         SESSION_COOKIE_SAMESITE="Lax",
