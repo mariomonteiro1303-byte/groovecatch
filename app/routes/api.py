@@ -126,16 +126,20 @@ def youtube_playlist_batch_limit():
 
 @bp.post("/youtube/playlist/downloads")
 def youtube_playlist_downloads():
-    """Recebe seleção validada de vídeos e agenda download ZIP."""
+    """Valida a seleção e agenda entrega em ZIP ou por faixa."""
     from app.services.youtube_playlist_service import playlist_id
     payload = request.get_json(silent=True) or {}
     tracks = payload.get("tracks") or []
     media_format = str(payload.get("format") or "mp3").lower()
     if media_format not in {"mp3", "m4a", "wav", "mp4", "webm"}:
         return jsonify({"error": "Formato não suportado para playlist."}), 400
-    limit = youtube_playlist_batch_limit()
+    delivery = payload.get("delivery", "zip")
+    if delivery not in ("zip", "folder"):
+        return jsonify({"error": "Modo de entrega inválido."}), 400
+    limit = 500 if delivery == "folder" else youtube_playlist_batch_limit()
     if not isinstance(tracks, list) or not 1 <= len(tracks) <= limit:
-        return jsonify({"error": f"Selecione entre 1 e {limit} vídeos por ZIP."}), 400
+        destination = "ZIP" if delivery == "zip" else "pasta"
+        return jsonify({"error": f"Selecione entre 1 e {limit} vídeos por {destination}."}), 400
     clean = []
     for track in tracks:
         if not isinstance(track, dict) or not playlist_id("https://www.youtube.com/playlist?list=" + str(payload.get("playlist_id") or "")):
@@ -160,7 +164,8 @@ def youtube_playlist_downloads():
     if current_app.config.get("CLOUD_MODE") and job_manager.active_count() >= 2:
         return jsonify({"error": "Fila cheia. Aguarde a conclusão de uma tarefa."}), 429
     job = job_manager.submit_youtube_playlist(title, clean, current_app.config["STORAGE_DIR"],
-                                              current_app.config["DATABASE_PATH"], media_format, cookie_browser)
+                                              current_app.config["DATABASE_PATH"], media_format, cookie_browser,
+                                              delivery == "folder")
     return jsonify({"job": job}), 202
 
 
@@ -200,6 +205,12 @@ def get_job(job_id):
     job = job_manager.get(job_id)
     if not job:
         return jsonify({"error": "Job não encontrado. A fila é mantida em memória e pode ser perdida ao reiniciar o servidor."}), 404
+    files = job.pop("playlist_files", [])
+    if files:
+        job["files"] = [
+            {"filename": Path(path).name, "download_url": f"/api/jobs/{job_id}/files/{index}"}
+            for index, path in enumerate(files)
+        ]
     if job.get("status") == "completed" and job.get("file"):
         path = Path(job["file"])
         if path.is_file() and path.stat().st_size > 0:
@@ -208,6 +219,18 @@ def get_job(job_id):
         else:
             job.update(status="failed", error="Arquivo final não existe mais no armazenamento.", download_url=None)
     return jsonify(job)
+
+
+@bp.get("/jobs/<job_id>/files/<int:index>")
+def download_playlist_file(job_id, index):
+    job = job_manager.get(job_id)
+    files = job.get("playlist_files", []) if job else []
+    if index >= len(files):
+        return jsonify({"error": "O arquivo ainda não está pronto."}), 404
+    path = Path(files[index])
+    if not path.is_file() or not path.stat().st_size:
+        return jsonify({"error": "O arquivo não está mais disponível."}), 404
+    return send_file(path, as_attachment=True, download_name=path.name)
 
 
 @bp.post("/jobs/<job_id>/cancel")
