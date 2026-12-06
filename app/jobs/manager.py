@@ -54,21 +54,24 @@ class JobManager:
         self.executor.submit(self._run_collection, job_id, collection_title, tracks, output_dir, database_path, media_format, cookie_browser)
         return dict(job)
 
-    def submit_youtube_playlist(self, title, tracks, output_dir, database_path, media_format="mp3", cookie_browser=None):
+    def submit_youtube_playlist(self, title, tracks, output_dir, database_path, media_format="mp3",
+                                cookie_browser=None, folder_delivery=False):
         """Agenda downloads diretos de vídeos selecionados, sem pesquisa por correspondência."""
         job_id = uuid4().hex
-        job = {"id": job_id, "title": title, "url": "", "format": "zip", "status": "queued",
+        job = {"id": job_id, "title": title, "url": "", "format": media_format if folder_delivery else "zip", "status": "queued",
                "progress": 0, "message": "Playlist na fila", "error": None, "file": None,
                "metadata": {"youtube_playlist": True},
                "created_at": __import__("datetime").datetime.now().astimezone().isoformat()}
         with self.lock:
             self.jobs[job_id] = job
             self.cancel_flags[job_id] = Event()
-        self.executor.submit(self._run_youtube_playlist, job_id, title, tracks, output_dir, database_path, media_format, cookie_browser)
+        self.executor.submit(self._run_youtube_playlist, job_id, title, tracks, output_dir,
+                             database_path, media_format, cookie_browser, folder_delivery)
         return dict(job)
 
-    def _run_youtube_playlist(self, job_id, title, tracks, output_dir, database_path, media_format, cookie_browser):
-        """Baixa cada URL individual, gera ZIP e relatório das falhas."""
+    def _run_youtube_playlist(self, job_id, title, tracks, output_dir, database_path, media_format,
+                              cookie_browser, folder_delivery):
+        """Baixa cada URL em ordem e disponibiliza os arquivos prontos ou um ZIP."""
         root = Path(output_dir)
         batch = root / "batches" / job_id
         batch.mkdir(parents=True, exist_ok=True)
@@ -96,12 +99,28 @@ class JobManager:
                     if not result.is_file() or not result.stat().st_size:
                         raise RuntimeError("Arquivo não foi gerado.")
                     completed.append(result)
-                except (InterruptedError, YouTubeAuthRequired):
+                    if folder_delivery:
+                        # Publica uma cópia estável para os pedidos de progresso concorrentes.
+                        self._update(job_id, playlist_files=[str(file) for file in completed])
+                except InterruptedError:
                     raise
                 except Exception as exc:
+                    if isinstance(exc, YouTubeAuthRequired) and not folder_delivery:
+                        raise
                     failures.append(f"{name}: {exc}")
+                    if folder_delivery:
+                        self._update(job_id, failed_count=len(failures))
             if not completed:
                 raise RuntimeError("Nenhum vídeo concluído. " + (failures[0] if failures else ""))
+            if folder_delivery:
+                if failures:
+                    report = batch / "_falhas.txt"
+                    report.write_text("\n".join(failures), encoding="utf-8")
+                    self._update(job_id, playlist_files=[str(file) for file in [*completed, report]])
+                self._update(job_id, status="completed", progress=100,
+                             message=f"{len(completed)}/{total} faixa(s) pronta(s); {len(failures)} falha(s).",
+                             completed_count=len(completed), failed_count=len(failures))
+                return
             self._update(job_id, progress=95, message="Criando arquivo ZIP...")
             archive_path = root / f"{sanitize_filename(title)} - {job_id[:8]}.zip"
             with ZipFile(archive_path, "w", ZIP_DEFLATED) as archive:
@@ -120,7 +139,8 @@ class JobManager:
         except Exception as exc:
             self._update(job_id, status="failed", message="Falha na playlist", error=str(exc))
         finally:
-            shutil.rmtree(batch, ignore_errors=True)
+            if not folder_delivery or not completed:
+                shutil.rmtree(batch, ignore_errors=True)
 
     def _run_collection(self, job_id, collection_title, tracks, output_dir, database_path, media_format, cookie_browser):
         """Resolve e baixa somente as faixas escolhidas, depois cria Nome da Playlist.zip."""

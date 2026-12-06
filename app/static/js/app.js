@@ -125,6 +125,10 @@ async function startCollectionDownload(collectionTitle, tracks) {
 }
 
 function authRequiredBox(onAuthorized, technicalDetail = "") {
+  if (document.body.dataset.cloudMode === "true") {
+    return emptyState("O YouTube solicitou verificação",
+      "O servidor não conseguiu acessar este vídeo. Escolha outra versão disponível da faixa ou tente mais tarde.");
+  }
   /* A sessão do navegador só é usada após clique explícito do usuário. */
   const box = document.createElement("div"); box.className = "empty-state";
   const title = document.createElement("strong"); title.textContent = "O YouTube solicitou verificação";
@@ -139,6 +143,61 @@ function authRequiredBox(onAuthorized, technicalDetail = "") {
     const pre = document.createElement("pre"); pre.textContent = technicalDetail; details.append(summary, pre); box.append(title, text, actions, details);
   } else box.append(title, text, actions);
   return box;
+}
+
+let savingPlaylistFolder = false;
+async function savePlaylistToFolder(title, payload) {
+  if (savingPlaylistFolder) return;
+  savingPlaylistFolder = true;
+  let savedCount = 0;
+  try {
+    const parent = await window.showDirectoryPicker({mode:"readwrite"});
+    const name = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "").trim().slice(0, 100).replace(/[. ]+$/, "");
+    const reserved = /^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$)$/i;
+    const base = !name || reserved.test(name.split(".")[0].trimEnd()) ? `Playlist - ${name || "YouTube"}` : name;
+    // Escolhe um nome livre para preservar qualquer download anterior nessa pasta.
+    let folderName = base;
+    for (let number = 2; ; number++) {
+      try {
+        await parent.getDirectoryHandle(folderName);
+      } catch (error) {
+        if (error.name === "NotFoundError") break;
+        if (error.name !== "TypeMismatchError") throw error;
+      }
+      folderName = `${base} (${number})`;
+    }
+    const folder = await parent.getDirectoryHandle(folderName, {create:true});
+    const {job} = await api("/api/youtube/playlist/downloads", {
+      method:"POST", body:JSON.stringify({...payload, delivery:"folder"}),
+    });
+    const saved = new Set();
+    while (true) {
+      const state = await api(`/api/jobs/${job.id}`);
+      for (const file of state.files ?? []) {
+        if (saved.has(file.download_url)) continue;
+        const response = await fetch(file.download_url);
+        if (!response.ok) throw new Error(`Não foi possível receber ${file.filename}.`);
+        const handle = await folder.getFileHandle(file.filename, {create:true});
+        await response.body.pipeTo(await handle.createWritable());
+        saved.add(file.download_url);
+        if (file.filename !== "_falhas.txt") savedCount++;
+      }
+      const progress = `${savedCount}/${payload.tracks.length} faixa(s) salva(s) em “${folderName}”`;
+      if (state.status === "completed") {
+        setStatus(`${progress} · ${state.failed_count || 0} falha(s).`);
+        return;
+      }
+      if (state.status === "failed" || state.status === "cancelled") {
+        throw new Error(state.error || state.message || "A playlist foi interrompida.");
+      }
+      setStatus(`${progress} · mantenha esta aba aberta.`);
+      await new Promise(resolve => setTimeout(resolve, 1800));
+    }
+  } catch (error) {
+    if (error.name !== "AbortError") setStatus(`${savedCount} faixa(s) salva(s). ${error.message}`, true);
+  } finally {
+    savingPlaylistFolder = false;
+  }
 }
 
 $("#smart-form").addEventListener("submit", async (event) => {
@@ -179,16 +238,21 @@ $("#smart-form").addEventListener("submit", async (event) => {
                   {value:"wav",label:"WAV · Áudio"},{value:"mp4",label:"MP4 · Vídeo"},
                   {value:"webm",label:"WebM · Vídeo"}]);
       const batchLimit = data.max_batch_size ?? 5;
-      setStatus(`${data.count} vídeo(s) identificados. Selecione até ${batchLimit} por ZIP.`);
+      const supportsFolder = typeof window.showDirectoryPicker === "function";
+      const selectionLimit = supportsFolder ? data.tracks.length : batchLimit;
+      const instructions = supportsFolder
+        ? `Selecione as faixas e escolha uma pasta, ou baixe até ${batchLimit} por ZIP.`
+        : `Selecione até ${batchLimit} por ZIP.`;
+      setStatus(`${data.count} vídeo(s) identificados. ${instructions}`);
       const controls=document.createElement("div");controls.className="batch-controls";
       const title=document.createElement("strong");title.textContent=`${data.collection_title} · ${data.count} vídeos`;
       const counter=document.createElement("span");counter.className="selection-counter";
       const selected=()=>[...results.querySelectorAll(".youtube-playlist-select:checked")].map(el=>el._track);
       const update=()=>{counter.textContent=`${selected().length} selecionado(s) · máximo ${batchLimit} por ZIP`;};
       const all=document.createElement("button");all.type="button";
-      all.textContent = data.tracks.length > batchLimit ? `Selecionar os primeiros ${batchLimit}` : "Selecionar todos";
+      all.textContent = data.tracks.length > selectionLimit ? `Selecionar os primeiros ${selectionLimit}` : "Selecionar todos";
       all.addEventListener("click",()=>{
-        results.querySelectorAll(".youtube-playlist-select").forEach((el, index)=>{el.checked=index<batchLimit;});
+        results.querySelectorAll(".youtube-playlist-select").forEach((el, index)=>{el.checked=index<selectionLimit;});
         update();
       });
       const none=document.createElement("button");none.type="button";none.textContent="Limpar seleção";
@@ -217,6 +281,26 @@ $("#smart-form").addEventListener("submit", async (event) => {
         }catch(err){setStatus(err.message,true);}finally{download.disabled=false;}
       });
       controls.append(title,counter,all,none,single,download);results.append(controls);
+      if (supportsFolder) {
+        const folderButton = document.createElement("button");
+        folderButton.type = "button";
+        folderButton.textContent = "Salvar selecionados em pasta";
+        folderButton.addEventListener("click", async () => {
+          const tracks = selected();
+          if (!tracks.length) {setStatus("Selecione pelo menos um vídeo.",true);return;}
+          folderButton.disabled = true;
+          try {
+            await savePlaylistToFolder(data.collection_title || "Playlist YouTube", {
+              collection_title:data.collection_title,
+              playlist_id:new URL(data.playlist_url).searchParams.get("list"),
+              tracks, format:$("#format-select").value, cookie_browser:authorizedCookieBrowser,
+            });
+          } finally {
+            folderButton.disabled = false;
+          }
+        });
+        controls.append(folderButton);
+      }
       data.tracks.forEach((track, index)=>{
         const row=makeTrackRow(`${track.position}. ${track.title}`,
           `${track.channel||"YouTube"}${track.duration?" · "+formatDuration(track.duration):""}`,
@@ -224,11 +308,11 @@ $("#smart-form").addEventListener("submit", async (event) => {
         const checkbox=document.createElement("input");checkbox.type="checkbox";
         checkbox.className="youtube-playlist-select";checkbox.checked=index<batchLimit;checkbox._track=track;
         checkbox.addEventListener("change",()=>{
-          if (checkbox.checked && selected().length > batchLimit) {
+          if (checkbox.checked && selected().length > selectionLimit) {
             checkbox.checked = false;
             setStatus(`O limite é de ${batchLimit} vídeos por ZIP. Desmarque outro para trocar a seleção.`,true);
           } else {
-            setStatus(`${data.count} vídeo(s) identificados. Selecione até ${batchLimit} por ZIP.`);
+            setStatus(`${data.count} vídeo(s) identificados. ${instructions}`);
           }
           update();
         });row.prepend(checkbox);results.append(row);
@@ -317,7 +401,7 @@ async function pollJob(id, statusEl, fill, messageEl, actions) {
         try { const r = await api(`/api/jobs/${id}/retry`, {method:"POST", body:JSON.stringify({cookie_browser: browser})}); actions.replaceChildren(); addJob(r.job); }
         catch(e) { messageEl.textContent = e.message; }
       }, data.technical_detail));
-      messageEl.textContent = "O YouTube exige uma sessão autenticada para este conteúdo.";
+      messageEl.textContent = "O YouTube exige verificação para este conteúdo.";
     } else {
       const retry = document.createElement("button"); retry.className = "retry"; retry.textContent = "Tentar novamente";
       retry.addEventListener("click", async () => { try { const r = await api(`/api/jobs/${id}/retry`, {method:"POST", body:"{}"}); actions.replaceChildren(); addJob(r.job); } catch(e) { messageEl.textContent=e.message; } }); actions.replaceChildren(retry);
