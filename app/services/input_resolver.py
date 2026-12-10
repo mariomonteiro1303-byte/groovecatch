@@ -1,8 +1,9 @@
 """Classifica Spotify, URLs de mídia genéricas e pesquisas textuais."""
 from urllib.parse import urlparse
+import re
 from app.services.spotify_service import SpotifyService
 from app.services.media_service import MediaService
-from app.services.youtube_service import YouTubeService
+from app.services.youtube_service import YouTubeService, YouTubeAuthRequired
 from app.services.match_service import MatchService
 from app.services.youtube_playlist_service import playlist_id, load_playlist, youtube_video_id
 
@@ -33,7 +34,16 @@ class InputResolver:
         video_id = youtube_video_id(value)
         if video_id:
             video_url = f"https://www.youtube.com/watch?v={video_id}"
-            media = MediaService().inspect(video_url, cookie_browser=cookie_browser)
+            try:
+                media = MediaService().inspect(video_url, cookie_browser=cookie_browser)
+            except YouTubeAuthRequired:
+                # Fallback: busca versão pública quando o vídeo exige autenticação
+                title = _extract_title_from_url(value)
+                if title:
+                    candidates = YouTubeService().search(title, limit=5, cookie_browser=cookie_browser)
+                    if candidates:
+                        return {"kind": "search", "query": title, "candidates": candidates, "fallback": True}
+                raise
             return {"kind": "media_url", "media": media, "message": "YouTube identificado."}
 
         # Apenas URLs de coleção sem um vídeo explícito seguem para playlists.
@@ -42,7 +52,33 @@ class InputResolver:
 
         # Qualquer URL HTTP(S) passa pelo yt-dlp. Isso evita manter regras frágeis por rede.
         if parsed.scheme in {"http", "https"} and parsed.netloc:
-            media = MediaService().inspect(value, cookie_browser=cookie_browser)
+            try:
+                media = MediaService().inspect(value, cookie_browser=cookie_browser)
+            except YouTubeAuthRequired:
+                # Fallback: busca versão pública quando o vídeo exige autenticação
+                if "youtube.com" in parsed.netloc or "youtu.be" in parsed.netloc:
+                    title = _extract_title_from_url(value)
+                    if title:
+                        candidates = YouTubeService().search(title, limit=5, cookie_browser=cookie_browser)
+                        if candidates:
+                            return {"kind": "search", "query": title, "candidates": candidates, "fallback": True}
+                raise
             return {"kind": "media_url", "media": media, "message": f"{media['platform']} identificado."}
 
         return {"kind": "search", "query": value, "candidates": YouTubeService().search(value, cookie_browser=cookie_browser)}
+
+
+def _extract_title_from_url(url):
+    """Extrai possível título do vídeo da URL do YouTube."""
+    # Tenta extrair do parâmetro 'v' ou do path
+    parsed = urlparse(url)
+    if parsed.netloc in {"youtube.com", "www.youtube.com", "music.youtube.com"}:
+        # URL padrão: watch?v=VIDEO_ID
+        query = parsed.query
+        for param in query.split("&"):
+            if param.startswith("v="):
+                return param[2:]  # Retorna o ID, será usado na busca
+    elif parsed.netloc in {"youtu.be"}:
+        # URL curta: youtu.be/VIDEO_ID
+        return parsed.path.lstrip("/")
+    return None
