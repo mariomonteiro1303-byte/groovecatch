@@ -1,0 +1,5 @@
+- Cloud mode forces a single download worker.
+- Chrome extension ID is fixed and must match manifest.json.
+- Deno runtime must be installed for yt-dlp YouTube challenges.
+- Monetization panel does not accept external ad scripts.
+- YouTube 429 responses trigger a 900-second cooldown for YouTube only.
