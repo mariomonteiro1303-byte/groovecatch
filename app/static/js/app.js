@@ -38,12 +38,12 @@ function setFormats(formats) {
 }
 function makeTrackRow(titleText, subtitleText, actionText, action, thumbnail = "") {
   const row = document.createElement("div"); row.className = "track";
-  if (thumbnail) { const img = document.createElement("img"); img.className = "thumb"; img.src = thumbnail; img.alt = ""; row.append(img); }
+  if (thumbnail) { const img = document.createElement("img"); img.className = "thumb"; img.src = thumbnail; img.alt = ""; img.loading = "lazy"; row.append(img); }
   const main = document.createElement("div"); main.className = "track-main";
   const title = document.createElement("div"); title.className = "track-title"; title.textContent = titleText || "Mídia sem título";
   const subtitle = document.createElement("div"); subtitle.className = "track-sub"; subtitle.textContent = subtitleText || "";
   main.append(title, subtitle);
-  const button = document.createElement("button"); button.textContent = actionText; button.addEventListener("click", action);
+  const button = document.createElement("button"); button.textContent = actionText; button.setAttribute("aria-label", actionText); button.addEventListener("click", action);
   row.append(main, button); return row;
 }
 
@@ -96,13 +96,13 @@ async function startSpotifyTrack(track, button=null) {
 function makeSpotifyMatch(track, candidate, selectable = false) {
   const row = document.createElement("div"); row.className = "track spotify-match";
   if (selectable) { const check=document.createElement("input"); check.type="checkbox"; check.className="spotify-select"; check.checked=true; check._track=track; row.append(check); }
-  if (candidate.thumbnail || track.thumbnail) { const img=document.createElement("img"); img.className="thumb"; img.src=candidate.thumbnail || track.thumbnail; img.alt=""; row.append(img); }
+  if (candidate.thumbnail || track.thumbnail) { const img=document.createElement("img"); img.className="thumb"; img.src=candidate.thumbnail || track.thumbnail; img.alt=""; img.loading = "lazy"; row.append(img); }
   const main=document.createElement("div"); main.className="track-main";
   const title=document.createElement("div"); title.className="track-title"; title.textContent=`${(track.artists||[]).join(", ")} - ${track.title}`.replace(/^ - /, "");
   const subtitle=document.createElement("div"); subtitle.className="track-sub"; subtitle.textContent=`Spotify → YouTube · ${candidate.channel || "YouTube"}${candidate.duration ? " · "+formatDuration(candidate.duration) : ""} · correspondência selecionada`;
   const controls=document.createElement("div"); controls.className="match-controls";
-  const preview=document.createElement("button"); preview.type="button"; preview.className="preview-button"; preview.textContent="▶ Ouvir prévia"; preview.addEventListener("click",()=>spotifyPreview(main,track,preview));
-  const download=document.createElement("button"); download.type="button"; download.textContent="Baixar →"; download.addEventListener("click",()=>startDownload(`${(track.artists||[]).join(" - ")} - ${track.title}`.replace(/^ - /,""), candidate.url, {spotify_id:track.spotify_id, spotify_title:track.title, artists:track.artists||[]}));
+  const preview=document.createElement("button"); preview.type="button"; preview.className="preview-button"; preview.textContent="▶ Ouvir prévia"; preview.setAttribute("aria-label", "Ouvir prévia"); preview.addEventListener("click",()=>spotifyPreview(main,track,preview));
+  const download=document.createElement("button"); download.type="button"; download.textContent="Baixar →"; download.setAttribute("aria-label", "Baixar faixa"); download.addEventListener("click",()=>startDownload(`${(track.artists||[]).join(" - ")} - ${track.title}`.replace(/^ - /,""), candidate.url, {spotify_id:track.spotify_id, spotify_title:track.title, artists:track.artists||[]}));
   controls.append(preview,download); main.append(title,subtitle,controls); row.append(main); return row;
 }
 
@@ -110,13 +110,13 @@ function makeSpotifyCollectionRow(track) {
   /* Coleções são exibidas sem pesquisar no YouTube. O matching só ocorre ao baixar. */
   const row=document.createElement("div"); row.className="track spotify-match";
   const check=document.createElement("input"); check.type="checkbox"; check.className="spotify-select"; check.checked=true; check._track=track; row.append(check);
-  if(track.thumbnail){const img=document.createElement("img");img.className="thumb";img.src=track.thumbnail;img.alt="";row.append(img);}
+  if(track.thumbnail){const img=document.createElement("img");img.className="thumb";img.src=track.thumbnail;img.alt="";img.loading="lazy";row.append(img);}
   const main=document.createElement("div");main.className="track-main";
   const title=document.createElement("div");title.className="track-title";title.textContent=`${(track.artists||[]).join(", ")} - ${track.title}`.replace(/^ - /,"");
   const subtitle=document.createElement("div");subtitle.className="track-sub";subtitle.textContent=`Spotify${track.duration_ms ? " · "+formatDuration(track.duration_ms/1000) : ""} · correspondência será buscada ao baixar`;
   const controls=document.createElement("div");controls.className="match-controls";
-  const preview=document.createElement("button");preview.type="button";preview.className="preview-button";preview.textContent="▶ Ouvir prévia";preview.addEventListener("click",()=>spotifyPreview(main,track,preview));
-  const download=document.createElement("button");download.type="button";download.textContent="Baixar →";download.addEventListener("click",()=>startSpotifyTrack(track,download));
+  const preview=document.createElement("button");preview.type="button";preview.className="preview-button";preview.textContent="▶ Ouvir prévia";preview.setAttribute("aria-label", "Ouvir prévia");preview.addEventListener("click",()=>spotifyPreview(main,track,preview));
+  const download=document.createElement("button");download.type="button";download.textContent="Baixar →";download.setAttribute("aria-label", "Baixar faixa");download.addEventListener("click",()=>startSpotifyTrack(track,download));
   controls.append(preview,download);main.append(title,subtitle,controls);row.append(main);return row;
 }
 
@@ -298,13 +298,16 @@ $("#smart-form").addEventListener("submit", async (event) => {
       const update=()=>{counter.textContent=`${selected().length} selecionado(s) · máximo ${batchLimit} por ZIP`;};
       const all=document.createElement("button");all.type="button";
       all.textContent = data.tracks.length > selectionLimit ? `Selecionar os primeiros ${selectionLimit}` : "Selecionar todos";
+      all.setAttribute("aria-label", all.textContent);
       all.addEventListener("click",()=>{
         results.querySelectorAll(".youtube-playlist-select").forEach((el, index)=>{el.checked=index<selectionLimit;});
         update();
       });
       const none=document.createElement("button");none.type="button";none.textContent="Limpar seleção";
+      none.setAttribute("aria-label", "Limpar seleção");
       none.addEventListener("click",()=>{results.querySelectorAll(".youtube-playlist-select").forEach(el=>el.checked=false);update();});
       const single=document.createElement("button");single.type="button";single.textContent="Baixar só o vídeo do link";
+      single.setAttribute("aria-label", "Baixar apenas o vídeo do link original");
       single.addEventListener("click",async()=>{
         try {
           const original=new URL(input);const vid=original.searchParams.get("v") || (original.hostname==="youtu.be"?original.pathname.slice(1):null);
@@ -315,7 +318,7 @@ $("#smart-form").addEventListener("submit", async (event) => {
           startDownload(info.media.title,info.media.url,{platform:"YouTube"});
         }catch(err){setStatus(err.message,true);}
       });
-      const download=document.createElement("button");download.type="button";download.textContent="Baixar selecionados em ZIP →";
+      const download=document.createElement("button");download.type="button";download.textContent="Baixar selecionados em ZIP →";download.setAttribute("aria-label", "Baixar vídeos selecionados em ZIP");
       download.addEventListener("click",async()=>{
         const tracks=selected();if(!tracks.length){setStatus("Selecione pelo menos um vídeo.",true);return;}
         if (tracks.length > batchLimit) {setStatus(`Selecione até ${batchLimit} vídeos por ZIP.`,true);return;}
@@ -332,6 +335,7 @@ $("#smart-form").addEventListener("submit", async (event) => {
       const folderButton = document.createElement("button");
       folderButton.type = "button";
       folderButton.textContent = "Salvar selecionados em pasta";
+      folderButton.setAttribute("aria-label", "Salvar vídeos selecionados em pasta");
       folderButton.addEventListener("click", async () => {
         const tracks = selected();
         if (!tracks.length) {setStatus("Selecione pelo menos um vídeo.",true);return;}
