@@ -285,19 +285,22 @@ $("#smart-form").addEventListener("submit", async (event) => {
       setFormats([{value:"mp3",label:"MP3 · Áudio"},{value:"m4a",label:"M4A · Áudio"},
                   {value:"wav",label:"WAV · Áudio"},{value:"mp4",label:"MP4 · Vídeo"},
                   {value:"webm",label:"WebM · Vídeo"}]);
-      // No modo cloud, pasta permite até 500; ZIP tem limite menor
+      // Limites: ZIP = batchLimit (5 cloud / 500 local), Pasta = selectionLimit (até 500)
       const batchLimit = data.max_batch_size ?? 5;
-      // Folder delivery permite mais faixas - usa limite máximo da playlist
-      const selectionLimit = data.tracks.length;
-      const instructions = `Selecione as faixas e escolha uma pasta (${data.tracks.length} faixas), ou até ${batchLimit} por ZIP.`;
+      const selectionLimit = data.tracks.length; // Pasta permite todas as faixas
+      const isCloud = data.max_batch_size !== undefined && data.max_batch_size <= 5;
+      const instructions = `Selecione as faixas: até ${selectionLimit} para pasta, até ${batchLimit} para ZIP.`;
       setStatus(`${data.count} vídeo(s) identificados. ${instructions}`);
       const controls=document.createElement("div");controls.className="batch-controls";
       const title=document.createElement("strong");title.textContent=`${data.collection_title} · ${data.count} vídeos`;
       const counter=document.createElement("span");counter.className="selection-counter";
       const selected=()=>[...results.querySelectorAll(".youtube-playlist-select:checked")].map(el=>el._track);
-      const update=()=>{counter.textContent=`${selected().length} selecionado(s) · máximo ${batchLimit} por ZIP`;};
+      const update=()=>{
+        const sel = selected().length;
+        counter.textContent = `${sel} selecionado(s) · ZIP: máx ${batchLimit} · Pasta: máx ${selectionLimit}`;
+      };
       const all=document.createElement("button");all.type="button";
-      all.textContent = data.tracks.length > selectionLimit ? `Selecionar os primeiros ${selectionLimit}` : "Selecionar todos";
+      all.textContent = `Selecionar todas (${selectionLimit})`;
       all.setAttribute("aria-label", all.textContent);
       all.addEventListener("click",()=>{
         results.querySelectorAll(".youtube-playlist-select").forEach((el, index)=>{el.checked=index<selectionLimit;});
@@ -321,7 +324,7 @@ $("#smart-form").addEventListener("submit", async (event) => {
       const download=document.createElement("button");download.type="button";download.textContent="Baixar selecionados em ZIP →";download.setAttribute("aria-label", "Baixar vídeos selecionados em ZIP");
       download.addEventListener("click",async()=>{
         const tracks=selected();if(!tracks.length){setStatus("Selecione pelo menos um vídeo.",true);return;}
-        if (tracks.length > batchLimit) {setStatus(`Selecione até ${batchLimit} vídeos por ZIP.`,true);return;}
+        if (tracks.length > batchLimit) {setStatus(`ZIP: selecione até ${batchLimit} vídeos.`,true);return;}
         download.disabled=true;
         try{
           const job=await api("/api/youtube/playlist/downloads",{method:"POST",body:JSON.stringify({
@@ -331,19 +334,17 @@ $("#smart-form").addEventListener("submit", async (event) => {
         }catch(err){setStatus(err.message,true);}finally{download.disabled=false;}
       });
       controls.append(title,counter,all,none,single,download);results.append(controls);
-      // Sempre mostrar botão de pasta - funciona tanto localmente quanto no cloud
+      // Botão pasta - funciona tanto localmente quanto no cloud
       const folderButton = document.createElement("button");
       folderButton.type = "button";
-      folderButton.textContent = "Salvar selecionados em pasta";
+      folderButton.textContent = `Salvar selecionados em pasta (máx ${selectionLimit})`;
       folderButton.setAttribute("aria-label", "Salvar vídeos selecionados em pasta");
       folderButton.addEventListener("click", async () => {
         const tracks = selected();
         if (!tracks.length) {setStatus("Selecione pelo menos um vídeo.",true);return;}
+        if (tracks.length > selectionLimit) {setStatus(`Pasta: selecione até ${selectionLimit} vídeos.`,true);return;}
         folderButton.disabled = true;
         try {
-          // Em modo cloud, sempre usar cloud_folder delivery para evitar conflito com OneDrive.
-          // O modo native requer acesso direto ao sistema de arquivos que pode causar problemas
-          // com sincronizadores como OneDrive em ambientes de serviço (Railway, Render, etc).
           const isCloudEnvironment = !window.location.hostname.includes("localhost") &&
                                        !window.location.hostname.includes("127.0.0.1");
           const mode = isCloudEnvironment ? "cloud_folder" : (supportsFolder ? "native" : "cloud_folder");
@@ -362,11 +363,12 @@ $("#smart-form").addEventListener("submit", async (event) => {
           `${track.channel||"YouTube"}${track.duration?" · "+formatDuration(track.duration):""}`,
           "Baixar →",()=>startDownload(track.title,track.url,{platform:"YouTube"}),track.thumbnail);
         const checkbox=document.createElement("input");checkbox.type="checkbox";
-        checkbox.className="youtube-playlist-select";checkbox.checked=index<batchLimit;checkbox._track=track;
+        checkbox.className="youtube-playlist-select";checkbox.checked=index<selectionLimit;checkbox._track=track;
         checkbox.addEventListener("change",()=>{
-          if (checkbox.checked && selected().length > selectionLimit) {
+          const sel = selected().length;
+          if (sel > selectionLimit) {
             checkbox.checked = false;
-            setStatus(`O limite é de ${batchLimit} vídeos por ZIP. Desmarque outro para trocar a seleção.`,true);
+            setStatus(`Pasta: limite de ${selectionLimit} vídeos.`,true);
           } else {
             setStatus(`${data.count} vídeo(s) identificados. ${instructions}`);
           }
