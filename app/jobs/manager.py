@@ -7,6 +7,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import shutil
 import os
 from app.services.youtube_service import YouTubeService, sanitize_filename, YouTubeAuthRequired
+from app.services.youtube_policy import check_youtube_cooldown
 from app.repositories.history import HistoryRepository
 from app.services.match_service import MatchService
 
@@ -122,9 +123,32 @@ class JobManager:
                         self._update(job_id, playlist_files=[str(file) for file in completed])
                 except InterruptedError:
                     raise
+                except YouTubeAuthRequired as auth_exc:
+                    # Fallback: busca versão pública quando o vídeo exige autenticação
+                    # Monta query de busca com título e canal
+                    search_query = f"{name} {track.get('channel', '')}".strip()
+                    self._update(job_id, progress=min(94, int((index-1)*90/total + 5)),
+                                 message=f"{index}/{total} · Buscando versão pública: {name}")
+                    try:
+                        check_youtube_cooldown("https://www.youtube.com/")
+                        candidates = self.youtube.search(search_query, limit=5, cookie_browser=cookie_browser)
+                        if candidates:
+                            # Tenta baixar o primeiro candidato público
+                            fallback_url = candidates[0]["url"]
+                            fallback_title = candidates[0]["title"]
+                            self._update(job_id, message=f"{index}/{total} · Baixando versão pública: {fallback_title[:50]}")
+                            result = Path(self.youtube.download_media(fallback_url, filename, batch, media_format, hook, cookie_browser=cookie_browser))
+                            if result.is_file() and result.stat().st_size:
+                                completed.append(result)
+                                if folder_delivery:
+                                    self._update(job_id, playlist_files=[str(file) for file in completed])
+                                continue  # Sucesso no fallback
+                    except Exception as search_exc:
+                        pass  # Fallback falhou, registra falha original
+                    failures.append(f"{name}: {auth_exc}")
+                    if folder_delivery:
+                        self._update(job_id, failed_count=len(failures))
                 except Exception as exc:
-                    if isinstance(exc, YouTubeAuthRequired) and not folder_delivery:
-                        raise
                     failures.append(f"{name}: {exc}")
                     if folder_delivery:
                         self._update(job_id, failed_count=len(failures))

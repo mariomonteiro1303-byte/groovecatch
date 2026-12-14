@@ -31,6 +31,8 @@ def test_folder_delivery_streams_playlist_files_in_order(monkeypatch, tmp_path):
         path.write_bytes(b"audio")
         return path
 
+    # Mock search para retornar vazio (fallback falha) - assim o erro original é registrado
+    monkeypatch.setattr(manager.youtube, "search", lambda *a, **kw: [])
     monkeypatch.setattr(manager.youtube, "download_media", download)
     client = app.test_client()
     tracks = [{"url": "https://www.youtube.com/watch?v=Uec6DC3-ffU", "position": i, "title": f"Faixa {i}"}
