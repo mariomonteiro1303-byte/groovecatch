@@ -7,7 +7,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import shutil
 import os
 from app.services.youtube_service import YouTubeService, sanitize_filename, YouTubeAuthRequired
-from app.services.youtube_policy import check_youtube_cooldown
+from app.services.youtube_policy import check_youtube_cooldown, YouTubeRemoteError
 from app.repositories.history import HistoryRepository
 from app.services.match_service import MatchService
 
@@ -123,8 +123,12 @@ class JobManager:
                         self._update(job_id, playlist_files=[str(file) for file in completed])
                 except InterruptedError:
                     raise
-                except YouTubeAuthRequired as auth_exc:
-                    # Fallback: busca versão pública quando o vídeo exige autenticação
+                except (YouTubeAuthRequired, YouTubeRemoteError) as auth_exc:
+                    # Fallback: busca versão pública quando o vídeo exige autenticação ou dá 403
+                    # Só faz fallback para erros de autenticação/acesso (não para rate limit)
+                    error_code = getattr(auth_exc, 'code', '')
+                    if error_code == 'youtube_rate_limited':
+                        raise  # Rate limit não tem fallback - propaga
                     # Monta query de busca com título e canal
                     search_query = f"{name} {track.get('channel', '')}".strip()
                     self._update(job_id, progress=min(94, int((index-1)*90/total + 5)),
