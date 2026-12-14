@@ -149,100 +149,62 @@ function authRequiredBox(onAuthorized, technicalDetail = "") {
 }
 
 let savingPlaylistFolder = false;
-async function savePlaylistToFolder(title, payload, deliveryMode = "native") {
+async function savePlaylistToFolder(title, payload) {
   if (savingPlaylistFolder) return;
   savingPlaylistFolder = true;
   let savedCount = 0;
   try {
-    // Modo nativo: usando File System Access API (extensão Chrome + Native Messaging)
-    if (deliveryMode === "native" && typeof window.showDirectoryPicker === "function") {
-      const parent = await window.showDirectoryPicker({mode:"readwrite"});
-      const name = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "").trim().slice(0, 100).replace(/[. ]+$/, "");
-      const reserved = /^(CON|PRN|AUX|NUL|COM[0-9123]|LPT[0-9123]|CONIN\$|CONOUT\$)$/i;
-      const base = !name || reserved.test(name.split(".")[0].trimEnd()) ? `Playlist - ${name || "YouTube"}` : name;
-      // Escolhe um nome livre para preservar qualquer download anterior nessa pasta.
-      let folderName = base;
-      for (let number = 2; ; number++) {
-        try {
-          await parent.getDirectoryHandle(folderName);
-        } catch (error) {
-          if (error.name === "NotFoundError") break;
-          if (error.name !== "TypeMismatchError") throw error;
-        }
-        folderName = `${base} (${number})`;
+    let parent;
+    try {
+      parent = await window.showDirectoryPicker({mode:"readwrite"});
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      throw error;
+    }
+    const name = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "").trim().slice(0, 100).replace(/[. ]+$/, "");
+    const reserved = /^(CON|PRN|AUX|NUL|COM[0-9123]|LPT[0-9123]|CONIN\$|CONOUT\$)$/i;
+    const base = !name || reserved.test(name.split(".")[0].trimEnd()) ? `Playlist - ${name || "YouTube"}` : name;
+    // Escolhe um nome livre para preservar qualquer download anterior nessa pasta.
+    let folderName = base;
+    for (let number = 2; ; number++) {
+      try {
+        await parent.getDirectoryHandle(folderName);
+      } catch (error) {
+        if (error.name === "NotFoundError") break;
+        if (error.name !== "TypeMismatchError") throw error;
       }
-      const folder = await parent.getDirectoryHandle(folderName, {create:true});
-      const {job} = await api("/api/youtube/playlist/downloads", {
-        method:"POST", body:JSON.stringify({...payload, delivery:"folder"}),
-      });
-      const saved = new Set();
-      while (true) {
-        const state = await api(`/api/jobs/${job.id}`);
-        for (const file of state.files ?? []) {
-          if (saved.has(file.download_url)) continue;
-          const response = await fetch(file.download_url);
-          if (!response.ok) throw new Error(`Não foi possível receber ${file.filename}.`);
-          const handle = await folder.getFileHandle(file.filename, {create:true});
-          await response.body.pipeTo(await handle.createWritable());
-          saved.add(file.download_url);
-          if (file.filename !== "_falhas.txt") savedCount++;
-        }
-        const progress = `${savedCount}/${payload.tracks.length} faixa(s) salva(s) em "${folderName}"`;
-        if (state.status === "completed") {
-          setStatus(`${progress} · ${state.failed_count || 0} falha(s).`);
-          return;
-        }
-        if (state.status === "failed" || state.status === "cancelled") {
-          throw new Error(state.error || state.message || "A playlist foi interrompida.");
-        }
-        setStatus(`${progress} · mantenha esta aba aberta.`);
-        await new Promise(resolve => setTimeout(resolve, 1800));
+      folderName = `${base} (${number})`;
+    }
+    const folder = await parent.getDirectoryHandle(folderName, {create:true});
+    const {job} = await api("/api/youtube/playlist/downloads", {
+      method:"POST", body:JSON.stringify({...payload, delivery:"folder"}),
+    });
+    setStatus(`Preparando ${payload.tracks.length} faixa(s) para salvar em "${folderName}".`);
+    const saved = new Set();
+    while (true) {
+      const state = await api(`/api/jobs/${job.id}`);
+      for (const file of state.files ?? []) {
+        if (saved.has(file.download_url)) continue;
+        const response = await fetch(file.download_url);
+        if (!response.ok || !response.body) throw new Error(`Não foi possível receber ${file.filename}.`);
+        const handle = await folder.getFileHandle(file.filename, {create:true});
+        await response.body.pipeTo(await handle.createWritable());
+        saved.add(file.download_url);
+        if (file.filename !== "_falhas.txt") savedCount++;
       }
-    // Modo cloud: usa o backend para criar a pasta e baixar arquivos individualmente
-    } else if (deliveryMode === "cloud_folder") {
-      const {job} = await api("/api/youtube/playlist/downloads", {
-        method:"POST", body:JSON.stringify({
-          ...payload,
-          delivery: "folder"
-        }),
-      });
-      const jobId = job.id;
-      setStatus(`Playlist criada. Baixando ${payload.tracks.length} faixa(s)...`);
-
-      const saved = new Set();
-      for (let attempt = 0; attempt < 120; attempt++) {
-        const state = await api(`/api/jobs/${jobId}`);
-        if (state.status === "completed" && state.files) {
-          for (const file of state.files) {
-            if (saved.has(file.download_url)) continue;
-            const response = await fetch(file.download_url);
-            if (!response.ok) throw new Error(`Não foi possível receber ${file.filename}.`);
-            const blob = await response.blob();
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = file.filename;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-            saved.add(file.download_url);
-            if (file.filename !== "_falhas.txt") savedCount++;
-          }
-          setStatus(`${savedCount}/${payload.tracks.length} faixa(s) baixadas.`);
-          return;
-        }
-        if (state.status === "failed" || state.status === "cancelled") {
-          throw new Error(state.error || state.message || "A playlist foi interrompida.");
-        }
-        await new Promise(resolve => setTimeout(resolve, 1000));
+      const progress = `${savedCount}/${payload.tracks.length} faixa(s) salva(s) em "${folderName}"`;
+      if (state.status === "completed") {
+        setStatus(`${progress} · ${state.failed_count || 0} falha(s).`);
+        return;
       }
-      throw new Error("Timeout aguardando download");
+      if (state.status === "failed" || state.status === "cancelled") {
+        throw new Error(state.error || state.message || "A playlist foi interrompida.");
+      }
+      setStatus(`${progress} · mantenha esta aba aberta.`);
+      await new Promise(resolve => setTimeout(resolve, 1800));
     }
   } catch (error) {
-    if (error.name !== "AbortError" && deliveryMode !== "cloud_folder") {
-      setStatus(`${savedCount} faixa(s) salva(s). ${error.message}`, true);
-    }
+    setStatus(`${savedCount} faixa(s) salva(s). ${error.message}`, true);
   } finally {
     savingPlaylistFolder = false;
   }
@@ -285,11 +247,12 @@ $("#smart-form").addEventListener("submit", async (event) => {
       setFormats([{value:"mp3",label:"MP3 · Áudio"},{value:"m4a",label:"M4A · Áudio"},
                   {value:"wav",label:"WAV · Áudio"},{value:"mp4",label:"MP4 · Vídeo"},
                   {value:"webm",label:"WebM · Vídeo"}]);
-      // Limites: ZIP = batchLimit (5 cloud / 500 local), Pasta = selectionLimit (até 500)
       const batchLimit = data.max_batch_size ?? 5;
-      const selectionLimit = data.tracks.length; // Pasta permite todas as faixas
-      const isCloud = data.max_batch_size !== undefined && data.max_batch_size <= 5;
-      const instructions = `Selecione as faixas: até ${selectionLimit} para pasta, até ${batchLimit} para ZIP.`;
+      const supportsFolder = typeof window.showDirectoryPicker === "function";
+      const selectionLimit = Math.min(data.tracks.length, supportsFolder ? 500 : batchLimit);
+      const instructions = supportsFolder
+        ? `Selecione as faixas: até ${selectionLimit} para pasta, até ${batchLimit} para ZIP.`
+        : `Neste navegador, selecione até ${batchLimit} faixas por ZIP.`;
       setStatus(`${data.count} vídeo(s) identificados. ${instructions}`);
       const controls=document.createElement("div");controls.className="batch-controls";
       const title=document.createElement("strong");title.textContent=`${data.collection_title} · ${data.count} vídeos`;
@@ -297,10 +260,10 @@ $("#smart-form").addEventListener("submit", async (event) => {
       const selected=()=>[...results.querySelectorAll(".youtube-playlist-select:checked")].map(el=>el._track);
       const update=()=>{
         const sel = selected().length;
-        counter.textContent = `${sel} selecionado(s) · ZIP: máx ${batchLimit} · Pasta: máx ${selectionLimit}`;
+        counter.textContent = `${sel} selecionado(s) · ZIP: máx ${batchLimit}${supportsFolder ? ` · Pasta: máx ${selectionLimit}` : ""}`;
       };
       const all=document.createElement("button");all.type="button";
-      all.textContent = `Selecionar todas (${selectionLimit})`;
+      all.textContent = `Selecionar até ${selectionLimit}`;
       all.setAttribute("aria-label", all.textContent);
       all.addEventListener("click",()=>{
         results.querySelectorAll(".youtube-playlist-select").forEach((el, index)=>{el.checked=index<selectionLimit;});
@@ -334,30 +297,28 @@ $("#smart-form").addEventListener("submit", async (event) => {
         }catch(err){setStatus(err.message,true);}finally{download.disabled=false;}
       });
       controls.append(title,counter,all,none,single,download);results.append(controls);
-      // Botão pasta - funciona tanto localmente quanto no cloud
-      const folderButton = document.createElement("button");
-      folderButton.type = "button";
-      folderButton.textContent = `Salvar selecionados em pasta (máx ${selectionLimit})`;
-      folderButton.setAttribute("aria-label", "Salvar vídeos selecionados em pasta");
-      folderButton.addEventListener("click", async () => {
-        const tracks = selected();
-        if (!tracks.length) {setStatus("Selecione pelo menos um vídeo.",true);return;}
-        if (tracks.length > selectionLimit) {setStatus(`Pasta: selecione até ${selectionLimit} vídeos.`,true);return;}
-        folderButton.disabled = true;
-        try {
-          const isCloudEnvironment = !window.location.hostname.includes("localhost") &&
-                                       !window.location.hostname.includes("127.0.0.1");
-          const mode = isCloudEnvironment ? "cloud_folder" : (supportsFolder ? "native" : "cloud_folder");
-          await savePlaylistToFolder(data.collection_title || "Playlist YouTube", {
-            collection_title:data.collection_title,
-            playlist_id:new URL(data.playlist_url).searchParams.get("list"),
-            tracks, format:$("#format-select").value, cookie_browser:authorizedCookieBrowser,
-          }, mode);
-        } finally {
-          folderButton.disabled = false;
-        }
-      });
-      controls.append(folderButton);
+      if (supportsFolder) {
+        const folderButton = document.createElement("button");
+        folderButton.type = "button";
+        folderButton.textContent = `Salvar selecionados em pasta (máx ${selectionLimit})`;
+        folderButton.setAttribute("aria-label", "Salvar vídeos selecionados em pasta");
+        folderButton.addEventListener("click", async () => {
+          const tracks = selected();
+          if (!tracks.length) {setStatus("Selecione pelo menos um vídeo.",true);return;}
+          if (tracks.length > selectionLimit) {setStatus(`Pasta: selecione até ${selectionLimit} vídeos.`,true);return;}
+          folderButton.disabled = true;
+          try {
+            await savePlaylistToFolder(data.collection_title || "Playlist YouTube", {
+              collection_title:data.collection_title,
+              playlist_id:new URL(data.playlist_url).searchParams.get("list"),
+              tracks, format:$("#format-select").value, cookie_browser:authorizedCookieBrowser,
+            });
+          } finally {
+            folderButton.disabled = false;
+          }
+        });
+        controls.append(folderButton);
+      }
       data.tracks.forEach((track, index)=>{
         const row=makeTrackRow(`${track.position}. ${track.title}`,
           `${track.channel||"YouTube"}${track.duration?" · "+formatDuration(track.duration):""}`,
@@ -368,7 +329,7 @@ $("#smart-form").addEventListener("submit", async (event) => {
           const sel = selected().length;
           if (sel > selectionLimit) {
             checkbox.checked = false;
-            setStatus(`Pasta: limite de ${selectionLimit} vídeos.`,true);
+            setStatus(`Selecione até ${selectionLimit} vídeos.`,true);
           } else {
             setStatus(`${data.count} vídeo(s) identificados. ${instructions}`);
           }
